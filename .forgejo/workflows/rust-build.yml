@@ -1,0 +1,42 @@
+name: Rust Build
+
+on:
+    push:
+        branches: [ "master" ]
+        tags: [ "v*.*.*" ]
+    pull_request:
+        branches: [ "master" ]
+
+env:
+    APP_NAME: blade-ball-macro
+
+jobs:
+    build:
+        runs-on: runner-rust
+
+        permissions:
+            contents: read
+            packages: write
+            id-token: write
+
+        strategy:
+            matrix:
+                BUILD_TARGET: [ release ]
+        outputs:
+            release_built: ${{ steps.set-output.outputs.release_built }}
+        steps:
+            - name: Install Windows Target
+              run: rustup target add x86_64-pc-windows-gnu
+
+            - name: Checkout repository
+              uses: actions/checkout@v6.0.2
+
+            - name: Build binaries in "${{ matrix.BUILD_TARGET }}" mode
+              run: cargo build --locked --profile ${{ matrix.BUILD_TARGET }} --target
+                  x86_64-pc-windows-gnu
+
+            - name: Upload release artifact
+              uses: actions/upload-artifact@v4
+              with:
+                  name: ${{ env.APP_NAME }}
+                  path: target/${{ matrix.BUILD_TARGET }}/${{ env.APP_NAME }}
