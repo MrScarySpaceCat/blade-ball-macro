@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     PAUSE_MICROS.store(wait_micros, Ordering::SeqCst);
     // ------------------------------------------------------------
-    // Global listener – reacts to X2 (start) and X1 (stop)
+    // Global listener - reacts to X2 (start) and X1 (stop)
     // ------------------------------------------------------------
     println!("Macro ready! Hold Mouse5? to use the macro.");
 
@@ -32,13 +32,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match event.event_type {
             // ------------- X2: start -------------------------------------------------
             EventType::ButtonPress(Button::Unknown(1)) => {
-                // only start if we’re not already running
+                // only start if we're not already running
                 if !RUNNING.load(Ordering::SeqCst) {
                     RUNNING.store(true, Ordering::SeqCst);
                     STOP.store(false, Ordering::SeqCst);
                     println!("Activated macro.");
 
-                    // Create the key‑sending thread.
+                    // Create the key-sending thread.
                     thread::spawn(|| {
                         let mut enigo = Enigo::new(&Settings::default()).unwrap();
 
@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             thread::sleep(Duration::from_micros(micros));
                         }
 
-                        // Clean‑up after the loop
+                        // Clean-up after the loop
                         RUNNING.store(false, Ordering::SeqCst);
                         println!("Deactivated macro.");
                     });
