@@ -6,7 +6,12 @@ use std::{
 
 use enigo::{Direction::Click, Enigo, Key as EnigoKey, Keyboard, Settings};
 use rdev::{Button, EventType, listen};
-use text_io::read;
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Config {
+    kps: u64,
+}
 
 /// Are we currently running the macro?
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -16,11 +21,12 @@ static STOP: AtomicBool = AtomicBool::new(false);
 static PAUSE_MICROS: AtomicU64 = AtomicU64::new(10000);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    print!("Enter desired keys per second: ");
+    let content =
+        std::fs::read_to_string("config.toml").expect("Failed to read config.toml. Does it exist?");
+    let config: Config = toml::from_str(&content)
+        .expect("Config could not be parsed. Did you type something incorrectly?");
 
-    let kps_str: String = read!("{}\n");
-    let kps_num: u64 = kps_str.replace("\r", "").parse::<u64>()?;
-    let wait_micros: u64 = 1000000 / kps_num;
+    let wait_micros: u64 = 1000000 / config.kps;
 
     PAUSE_MICROS.store(wait_micros, Ordering::SeqCst);
     // ------------------------------------------------------------

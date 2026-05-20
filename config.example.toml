@@ -1,0 +1,4 @@
+# This is an example for what the configuration file should be. Please rename this file to "config.toml" if you use this as a basis for your own file.
+
+# This is how many key presses a second should be made. It will be cycled between E and F. I haven't implimented a way to change this yet. 
+kps = 60
