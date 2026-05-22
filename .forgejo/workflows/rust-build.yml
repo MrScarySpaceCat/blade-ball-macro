@@ -2,10 +2,10 @@ name: Rust Build
 
 on:
     push:
-        branches: [ "master" ]
-        tags: [ "v*.*.*" ]
+        branches: ["master"]
+        tags: ["v*.*.*"]
     pull_request:
-        branches: [ "master" ]
+        branches: ["master"]
 
 env:
     APP_NAME: blade-ball-macro
@@ -22,7 +22,7 @@ jobs:
 
         strategy:
             matrix:
-                BUILD_TARGET: [ release ]
+                BUILD_TARGET: [release]
         outputs:
             release_built: ${{ steps.set-output.outputs.release_built }}
         steps:
@@ -36,12 +36,12 @@ jobs:
               uses: actions/checkout@v6.0.2
 
             - name: Build binaries in "${{ matrix.BUILD_TARGET }}" mode
-              run: cargo build --locked --profile ${{ matrix.BUILD_TARGET }} --target ${{
-                  env.TARGET_ARCH }}
+              run: cargo build --locked --profile ${{ matrix.BUILD_TARGET }} --target ${{ env.TARGET_ARCH }}
 
             - name: Upload release artifact
               uses: https://data.forgejo.org/forgejo/upload-artifact@v4
               with:
                   name: ${{ env.APP_NAME }}
-                  path: target/${{ env.TARGET_ARCH }}/${{ matrix.BUILD_TARGET }}/${{ env.APP_NAME
-                      }}.exe
+                  path: |
+                      target/${{ env.TARGET_ARCH }}/${{ matrix.BUILD_TARGET }}/${{ env.APP_NAME }}.exe
+                      config.example.toml

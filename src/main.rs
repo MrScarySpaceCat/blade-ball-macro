@@ -11,6 +11,7 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize)]
 struct Config {
     kps: u64,
+    key: char,
 }
 
 /// Are we currently running the macro?
@@ -28,6 +29,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let wait_micros: u64 = 1000000 / config.kps;
 
+    let key_to_press = EnigoKey::Unicode(config.key.to_ascii_lowercase());
+
     PAUSE_MICROS.store(wait_micros, Ordering::SeqCst);
     // ------------------------------------------------------------
     // Global listener - reacts to X2 (start) and X1 (stop)
@@ -39,36 +42,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // ------------- X2: start -------------------------------------------------
             EventType::ButtonPress(Button::Unknown(1)) => {
                 // only start if we're not already running
-                if !RUNNING.load(Ordering::SeqCst) {
-                    RUNNING.store(true, Ordering::SeqCst);
-                    STOP.store(false, Ordering::SeqCst);
-                    println!("Activated macro.");
-
-                    // Create the key-sending thread.
-                    thread::spawn(|| {
-                        let mut enigo = Enigo::new(&Settings::default()).unwrap();
-
-                        let micros: u64 = PAUSE_MICROS.load(Ordering::SeqCst);
-
-                        // Keep spamming E+F while X1 remains pressed
-                        while !STOP.load(Ordering::SeqCst) {
-                            enigo.key(EnigoKey::Unicode('e'), Click).unwrap();
-                            thread::sleep(Duration::from_micros(micros));
-                            enigo.key(EnigoKey::Unicode('f'), Click).unwrap();
-                            thread::sleep(Duration::from_micros(micros));
-                        }
-
-                        // Clean-up after the loop
-                        RUNNING.store(false, Ordering::SeqCst);
-                        println!("Deactivated macro.");
-                    });
+                if RUNNING.load(Ordering::SeqCst) {
+                    return;
                 }
+                RUNNING.store(true, Ordering::SeqCst);
+                STOP.store(false, Ordering::SeqCst);
+                println!("Activated macro.");
+
+                // Create the key-sending thread.
+                thread::spawn(move || {
+                    let mut enigo = Enigo::new(&Settings::default()).unwrap();
+
+                    let micros: u64 = PAUSE_MICROS.load(Ordering::SeqCst);
+
+                    // Keep spamming E+F while X1 remains pressed
+                    while !STOP.load(Ordering::SeqCst) {
+                        enigo.key(key_to_press, Click).unwrap();
+                        thread::sleep(Duration::from_micros(micros));
+                    }
+
+                    // Clean-up after the loop
+                    RUNNING.store(false, Ordering::SeqCst);
+                    println!("Deactivated macro.");
+                });
             }
 
             EventType::ButtonRelease(Button::Unknown(1)) => {
-                if RUNNING.load(Ordering::SeqCst) {
-                    STOP.store(true, Ordering::SeqCst);
+                if !RUNNING.load(Ordering::SeqCst) {
+                    return;
                 }
+                STOP.store(true, Ordering::SeqCst);
             }
 
             _ => {}
