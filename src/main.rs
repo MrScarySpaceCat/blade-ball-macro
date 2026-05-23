@@ -5,13 +5,14 @@ use std::{
 };
 
 use enigo::{Direction::Click, Enigo, Key as EnigoKey, Keyboard, Settings};
-use rdev::{Button, EventType, listen};
+use rdev::{Button as RdevButton, EventType, Key as RdevKey, listen};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 struct Config {
     kps: u64,
-    key: char,
+    input_key: String,
+    output_key: String,
 }
 
 /// Are we currently running the macro?
@@ -21,6 +22,11 @@ static STOP: AtomicBool = AtomicBool::new(false);
 
 static PAUSE_MICROS: AtomicU64 = AtomicU64::new(10000);
 
+enum RdevType {
+    Key(RdevKey),
+    Button(RdevButton),
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let content =
         std::fs::read_to_string("config.toml").expect("Failed to read config.toml. Does it exist?");
@@ -29,7 +35,61 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let wait_micros: u64 = 1000000 / config.kps;
 
-    let key_to_press = EnigoKey::Unicode(config.key.to_ascii_lowercase());
+    let output_key_raw = config.output_key.split(";;").collect::<Vec<&str>>();
+    let output_key: EnigoKey;
+    if output_key_raw
+        .first()
+        .is_some_and(|spec| spec.to_lowercase() == "unknown")
+    {
+        output_key = EnigoKey::Other(
+            output_key_raw
+                .last()
+                .expect("Did not contain output key to press")
+                .parse()
+                .unwrap(),
+        );
+    } else if output_key_raw
+        .first()
+        .is_some_and(|spec| spec.to_lowercase() == "unicode")
+    {
+        output_key = EnigoKey::Unicode(
+            output_key_raw
+                .last()
+                .expect("Did not contain output key to press")
+                .parse()
+                .unwrap(),
+        );
+    } else {
+        panic!("output_key didn't contain valid syntax");
+    }
+
+    let input_key_raw = config.input_key.split(";;").collect::<Vec<&str>>();
+    let input_key: RdevType;
+    if input_key_raw
+        .first()
+        .is_some_and(|spec| spec.to_lowercase() == "key")
+    {
+        input_key = RdevType::Key(RdevKey::Unknown(
+            input_key_raw
+                .last()
+                .expect("Did not contain input key to press")
+                .parse()
+                .unwrap(),
+        ));
+    } else if input_key_raw
+        .first()
+        .is_some_and(|spec| spec.to_lowercase() == "button")
+    {
+        input_key = RdevType::Button(RdevButton::Unknown(
+            input_key_raw
+                .last()
+                .expect("Did not contain input key to press")
+                .parse()
+                .unwrap(),
+        ));
+    } else {
+        panic!("input_key didn't contain valid syntax");
+    }
 
     PAUSE_MICROS.store(wait_micros, Ordering::SeqCst);
     // ------------------------------------------------------------
@@ -40,7 +100,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     listen(move |event| {
         match event.event_type {
             // ------------- X2: start -------------------------------------------------
-            EventType::ButtonPress(Button::Unknown(1)) => {
+            EventType::ButtonPress(input_key) => {
                 // only start if we're not already running
                 if RUNNING.load(Ordering::SeqCst) {
                     return;
@@ -57,7 +117,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                     // Keep spamming E+F while X1 remains pressed
                     while !STOP.load(Ordering::SeqCst) {
-                        enigo.key(key_to_press, Click).unwrap();
+                        enigo.key(output_key, Click).unwrap();
                         thread::sleep(Duration::from_micros(micros));
                     }
 
@@ -67,14 +127,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
 
-            EventType::ButtonRelease(Button::Unknown(1)) => {
+            EventType::ButtonRelease(input_key) => {
                 if !RUNNING.load(Ordering::SeqCst) {
                     return;
                 }
                 STOP.store(true, Ordering::SeqCst);
             }
 
-            _ => {}
+            testing => {
+                println!("{testing:#?}");
+            }
         }
     })
     .unwrap();
