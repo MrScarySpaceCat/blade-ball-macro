@@ -134,8 +134,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 STOP.store(true, Ordering::SeqCst);
             }
 
-            testing => {
-                println!("{testing:#?}");
+            _ => {
+                // println!("{testing:#?}");
             }
         }
     })
