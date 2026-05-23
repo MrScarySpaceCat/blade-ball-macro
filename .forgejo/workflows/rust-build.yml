@@ -39,7 +39,7 @@ jobs:
               run: cargo build --locked --profile ${{ matrix.BUILD_TARGET }} --target ${{ env.TARGET_ARCH }}
 
             - name: Move to final directory for upload
-              run: mkdir final && mv target/${{ env.TARGET_ARCH }}/${{ matrix.BUILD_TARGET }}/${{ env.APP_NAME }}.exe final && mv config.example.toml final
+              run: mkdir final && mv target/${{ env.TARGET_ARCH }}/${{ matrix.BUILD_TARGET }}/${{ env.APP_NAME }}.exe final && mv config.toml final
 
             - name: Upload release artifact
               uses: https://data.forgejo.org/forgejo/upload-artifact@v4
