@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use enigo::{Direction::Click, Enigo, Key as EnigoKey, Keyboard, Settings};
+use enigo::{Button as EnigoButton, Direction::Click, Enigo, Key as EnigoKey, Keyboard, Settings};
 use rdev::{Button as RdevButton, EventType, Key as RdevKey, listen};
 use serde::Deserialize;
 
@@ -22,11 +22,6 @@ static STOP: AtomicBool = AtomicBool::new(false);
 
 static PAUSE_MICROS: AtomicU64 = AtomicU64::new(10000);
 
-enum RdevType {
-    Key(RdevKey),
-    Button(RdevButton),
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let content =
         std::fs::read_to_string("config.toml").expect("Failed to read config.toml. Does it exist?");
@@ -36,7 +31,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wait_micros: u64 = 1000000 / config.kps;
 
     let output_key_raw = config.output_key.split(";;").collect::<Vec<&str>>();
-    let output_key: EnigoKey;
+    let mut output_key: EnigoKey = EnigoKey::Other(0x87);
+    let mut output_button: EnigoButton = EnigoButton::ScrollRight;
     if output_key_raw
         .first()
         .is_some_and(|spec| spec.to_lowercase() == "unknown")
@@ -64,29 +60,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let input_key_raw = config.input_key.split(";;").collect::<Vec<&str>>();
-    let input_key: RdevType;
+    let mut input_key: RdevKey = RdevKey::Unknown(0x87);
+    let mut input_button: RdevButton = RdevButton::Unknown(0x87);
     if input_key_raw
         .first()
         .is_some_and(|spec| spec.to_lowercase() == "key")
     {
-        input_key = RdevType::Key(RdevKey::Unknown(
+        input_key = RdevKey::Unknown(
             input_key_raw
                 .last()
                 .expect("Did not contain input key to press")
                 .parse()
                 .unwrap(),
-        ));
+        );
     } else if input_key_raw
         .first()
         .is_some_and(|spec| spec.to_lowercase() == "button")
     {
-        input_key = RdevType::Button(RdevButton::Unknown(
+        input_button = RdevButton::Unknown(
             input_key_raw
                 .last()
                 .expect("Did not contain input key to press")
                 .parse()
                 .unwrap(),
-        ));
+        );
     } else {
         panic!("input_key didn't contain valid syntax");
     }
@@ -100,7 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     listen(move |event| {
         match event.event_type {
             // ------------- X2: start -------------------------------------------------
-            EventType::ButtonPress(input_key) => {
+            press if press == EventType::ButtonPress(input_button) => {
                 // only start if we're not already running
                 if RUNNING.load(Ordering::SeqCst) {
                     return;
@@ -127,7 +124,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 });
             }
 
-            EventType::ButtonRelease(input_key) => {
+            release if release == EventType::ButtonRelease(input_button) => {
+                if !RUNNING.load(Ordering::SeqCst) {
+                    return;
+                }
+                STOP.store(true, Ordering::SeqCst);
+            }
+
+            press if press == EventType::KeyPress(input_key) => {
+                // only start if we're not already running
+                if RUNNING.load(Ordering::SeqCst) {
+                    return;
+                }
+                RUNNING.store(true, Ordering::SeqCst);
+                STOP.store(false, Ordering::SeqCst);
+                println!("Activated macro.");
+
+                // Create the key-sending thread.
+                thread::spawn(move || {
+                    let mut enigo = Enigo::new(&Settings::default()).unwrap();
+
+                    let micros: u64 = PAUSE_MICROS.load(Ordering::SeqCst);
+
+                    // Keep spamming E+F while X1 remains pressed
+                    while !STOP.load(Ordering::SeqCst) {
+                        enigo.key(output_key, Click).unwrap();
+                        thread::sleep(Duration::from_micros(micros));
+                    }
+
+                    // Clean-up after the loop
+                    RUNNING.store(false, Ordering::SeqCst);
+                    println!("Deactivated macro.");
+                });
+            }
+
+            release if release == EventType::KeyRelease(input_key) => {
                 if !RUNNING.load(Ordering::SeqCst) {
                     return;
                 }
