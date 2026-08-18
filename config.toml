@@ -4,7 +4,9 @@
 kps = 60
 
 # This is the key that will be pressed by the macro.
-output_key = "unicode;;e"
+output_keys = [
+    "unicode;;e"
+]
 
 # This is the key that you will need to press to activate the macro
 input_key = "button;;9"

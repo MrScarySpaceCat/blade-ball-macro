@@ -1,5 +1,8 @@
 use std::{
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -12,7 +15,7 @@ use serde::Deserialize;
 struct Config {
     kps: u64,
     input_key: String,
-    output_key: String,
+    output_keys: Vec<String>,
 }
 
 /// Are we currently running the macro?
@@ -22,6 +25,25 @@ static STOP: AtomicBool = AtomicBool::new(false);
 
 static PAUSE_MICROS: AtomicU64 = AtomicU64::new(10000);
 
+fn macro_thread(keys_list: Arc<Vec<EnigoKey>>) {
+    let mut enigo = Enigo::new(&Settings::default()).unwrap();
+
+    let micros = Duration::from_micros(PAUSE_MICROS.load(Ordering::SeqCst));
+
+    // Keep spamming E+F while X1 remains pressed
+    while !STOP.load(Ordering::SeqCst) {
+        for output_key in keys_list.iter() {
+            enigo.key(*output_key, Click).unwrap();
+            thread::sleep(micros);
+        }
+        thread::sleep(micros);
+    }
+
+    // Clean-up after the loop
+    RUNNING.store(false, Ordering::SeqCst);
+    println!("Deactivated macro.");
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let content =
         std::fs::read_to_string("config.toml").expect("Failed to read config.toml. Does it exist?");
@@ -30,34 +52,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let wait_micros: u64 = 1000000 / config.kps;
 
-    let output_key_raw = config.output_key.split(";;").collect::<Vec<&str>>();
-    let mut output_key: EnigoKey = EnigoKey::Other(0x87);
-    let mut output_button: EnigoButton = EnigoButton::ScrollRight;
-    if output_key_raw
-        .first()
-        .is_some_and(|spec| spec.to_lowercase() == "unknown")
-    {
-        output_key = EnigoKey::Other(
-            output_key_raw
-                .last()
-                .expect("Did not contain output key to press")
-                .parse()
-                .unwrap(),
-        );
-    } else if output_key_raw
-        .first()
-        .is_some_and(|spec| spec.to_lowercase() == "unicode")
-    {
-        output_key = EnigoKey::Unicode(
-            output_key_raw
-                .last()
-                .expect("Did not contain output key to press")
-                .parse()
-                .unwrap(),
-        );
-    } else {
-        panic!("output_key didn't contain valid syntax");
+    let mut output_keys_list = Vec::new();
+
+    for output in config.output_keys {
+        let output_key_raw = output.split(";;").collect::<Vec<&str>>();
+        if output_key_raw
+            .first()
+            .is_some_and(|spec| spec.to_lowercase() == "unknown")
+        {
+            output_keys_list.push(EnigoKey::Other(
+                output_key_raw
+                    .last()
+                    .expect("Did not contain output key to press")
+                    .parse()
+                    .unwrap(),
+            ));
+        } else if output_key_raw
+            .first()
+            .is_some_and(|spec| spec.to_lowercase() == "unicode")
+        {
+            output_keys_list.push(EnigoKey::Unicode(
+                output_key_raw
+                    .last()
+                    .expect("Did not contain output key to press")
+                    .parse()
+                    .unwrap(),
+            ));
+        } else {
+            panic!("output_key didn't contain valid syntax");
+        }
     }
+
+    let output_keys_list = Arc::new(output_keys_list);
 
     let input_key_raw = config.input_key.split(";;").collect::<Vec<&str>>();
     let mut input_key: RdevKey = RdevKey::Unknown(0x87);
@@ -107,21 +133,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("Activated macro.");
 
                 // Create the key-sending thread.
-                thread::spawn(move || {
-                    let mut enigo = Enigo::new(&Settings::default()).unwrap();
-
-                    let micros: u64 = PAUSE_MICROS.load(Ordering::SeqCst);
-
-                    // Keep spamming E+F while X1 remains pressed
-                    while !STOP.load(Ordering::SeqCst) {
-                        enigo.key(output_key, Click).unwrap();
-                        thread::sleep(Duration::from_micros(micros));
-                    }
-
-                    // Clean-up after the loop
-                    RUNNING.store(false, Ordering::SeqCst);
-                    println!("Deactivated macro.");
-                });
+                let keys = Arc::clone(&output_keys_list);
+                thread::spawn(|| macro_thread(keys));
             }
 
             release if release == EventType::ButtonRelease(input_button) => {
@@ -141,21 +154,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("Activated macro.");
 
                 // Create the key-sending thread.
-                thread::spawn(move || {
-                    let mut enigo = Enigo::new(&Settings::default()).unwrap();
-
-                    let micros: u64 = PAUSE_MICROS.load(Ordering::SeqCst);
-
-                    // Keep spamming E+F while X1 remains pressed
-                    while !STOP.load(Ordering::SeqCst) {
-                        enigo.key(output_key, Click).unwrap();
-                        thread::sleep(Duration::from_micros(micros));
-                    }
-
-                    // Clean-up after the loop
-                    RUNNING.store(false, Ordering::SeqCst);
-                    println!("Deactivated macro.");
-                });
+                let keys = Arc::clone(&output_keys_list);
+                thread::spawn(|| macro_thread(keys));
             }
 
             release if release == EventType::KeyRelease(input_key) => {
