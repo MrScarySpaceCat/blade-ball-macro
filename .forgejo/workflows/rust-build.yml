@@ -26,11 +26,11 @@ jobs:
         outputs:
             release_built: ${{ steps.set-output.outputs.release_built }}
         steps:
-            - name: Install Windows Target
-              run: rustup target add ${{ env.TARGET_ARCH }}
-
             - name: Install Windows Target Dependency
               run: apt-get update && apt-get install -y mingw-w64 && apt-get clean
+
+            - name: Install Windows Target
+              run: rustup target add ${{ env.TARGET_ARCH }}
 
             - name: Checkout repository
               uses: actions/checkout@v6.0.2
