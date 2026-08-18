@@ -9,4 +9,4 @@ output_keys = [
 ]
 
 # This is the key that you will need to press to activate the macro
-input_key = "button;;9"
+input_key = "button;;1"
