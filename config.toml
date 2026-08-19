@@ -4,7 +4,10 @@
 kps = 60
 
 # This is the key that will be pressed by the macro.
-output_keys = ["unicode;;e", "unicode;;f"]
+output_keys = ["unicode;;e", "unicode;;f", "button;;left"]
 
 # This is the key that you will need to press to activate the macro
 input_key = "button;;1"
+
+# This outputs a lot more info to the console for debugging purposes
+debug_mode = false # Set to true if something isn't working properly
