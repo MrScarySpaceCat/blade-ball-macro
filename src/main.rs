@@ -64,6 +64,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    println!("{output_keys_list:#?}");
+
     let input_key_raw = config.input_key.split(";;").collect::<Vec<&str>>();
     let mut input_key: RdevKey = RdevKey::Unknown(0x87);
     let mut input_button: RdevButton = RdevButton::Unknown(0x87);
@@ -121,10 +123,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // Keep spamming E+F while X1 remains pressed
                     while !STOP.load(Ordering::SeqCst) {
                         for output_key in output_keys.iter() {
-                            match enigo.key(*output_key, Click) {
-                                Ok(_) => println!("Sent {:?}", output_key),
-                                Err(e) => println!("Failed: {e:?}"),
-                            }
+                            println!("{output_key:#?}");
+                            enigo.key(*output_key, Click).unwrap();
                             thread::sleep(micros);
                         }
                     }
@@ -161,11 +161,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // Keep spamming E+F while X1 remains pressed
                     while !STOP.load(Ordering::SeqCst) {
                         for output_key in output_keys.iter() {
-                            match enigo.key(*output_key, Click) {
-                                Ok(_) => println!("Sent {:?}", output_key),
-                                Err(e) => println!("Failed: {e:?}"),
-                            }
-
+                            println!("{output_key:#?}");
+                            enigo.key(*output_key, Click).unwrap();
                             thread::sleep(micros);
                         }
                     }
