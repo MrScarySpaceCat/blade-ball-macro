@@ -149,15 +149,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 println!("{output_key:#?}");
                             };
                             enigo.key(*output_key, Click).unwrap();
-                            thread::sleep(micros);
                         }
                         for output_button in output_buttons.iter() {
                             if debug_mode {
                                 println!("{output_button:#?}");
                             };
                             enigo.button(*output_button, Click).unwrap();
-                            thread::sleep(micros);
                         }
+                        thread::sleep(micros);
                     }
 
                     // Clean-up after the loop
