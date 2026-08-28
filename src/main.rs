@@ -16,12 +16,11 @@ struct Config {
     kps: u64,
     input_key: String,
     output_keys: Vec<String>,
-    debug_mode: bool,
 }
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
-static PAUSE_MICROS: AtomicU64 = AtomicU64::new(10000);
+static PAUSE_MILLIS: AtomicU64 = AtomicU64::new(10000);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let content = std::fs::read_to_string("config.toml")?;
@@ -66,11 +65,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Calculate delay
     let delay = if config.kps > 0 {
-        1_000_000 / config.kps
+        1000 / config.kps
     } else {
-        1000 // Default 1000ms if KPS is 0
+        1000
     };
-    PAUSE_MICROS.store(delay, Ordering::Relaxed);
+    PAUSE_MILLIS.store(delay, Ordering::Relaxed);
 
     println!(
         "Macro Ready! Hold {} to activate.",
@@ -105,7 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let b_clone = Arc::clone(&buttons_capture);
 
                     thread::spawn(move || {
-                        run_macro(k_clone, b_clone, config.debug_mode);
+                        run_macro(k_clone, b_clone);
                     });
                 }
             }
@@ -132,7 +131,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let b_clone = Arc::clone(&buttons_capture);
 
                     thread::spawn(move || {
-                        run_macro(k_clone, b_clone, config.debug_mode);
+                        run_macro(k_clone, b_clone);
                     });
                 }
             }
@@ -150,33 +149,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .unwrap();
 
-    // Keep main alive if listen returns
-    loop {
-        thread::sleep(Duration::from_secs(1));
-    }
+    Ok(())
 }
 
 // Function now accepts Arcs directly
-fn run_macro(keys: Arc<Vec<EnigoKey>>, buttons: Arc<Vec<EnigoButton>>, debug: bool) {
+fn run_macro(keys: Arc<Vec<EnigoKey>>, buttons: Arc<Vec<EnigoButton>>) {
     let mut enigo = Enigo::new(&Settings::default()).expect("Failed to init Enigo");
-    let micros = Duration::from_micros(PAUSE_MICROS.load(Ordering::Relaxed));
+    let wait_dur = Duration::from_millis(PAUSE_MILLIS.load(Ordering::Relaxed));
 
     while !STOP.load(Ordering::Relaxed) {
         for key in keys.iter() {
-            // Only print debug info if explicitly enabled and env var is set
-            // This prevents spamming the console during the loop
-            if debug && std::env::var("RUST_LOG").is_ok() {
-                eprintln!("[LOG]: Pressing {:?}", key);
-            }
             let _ = enigo.key(*key, Click);
+            thread::sleep(wait_dur);
         }
         for btn in buttons.iter() {
-            if debug && std::env::var("RUST_LOG").is_ok() {
-                eprintln!("[LOG]: Clicking {:?}", btn);
-            }
             let _ = enigo.button(*btn, Click);
+            thread::sleep(wait_dur);
         }
-        thread::sleep(micros);
     }
 
     RUNNING.store(false, Ordering::Relaxed);
