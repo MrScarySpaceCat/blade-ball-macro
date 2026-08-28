@@ -1,5 +1,4 @@
 use std::{
-    sync::Arc,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     thread,
     time::Duration,
@@ -18,130 +17,189 @@ struct Config {
     output_keys: Vec<String>,
 }
 
+/// Are we currently running the macro?
 static RUNNING: AtomicBool = AtomicBool::new(false);
+/// “Stop” flag that the background thread checks each cycle.
 static STOP: AtomicBool = AtomicBool::new(false);
-static PAUSE_MILLIS: AtomicU64 = AtomicU64::new(10000);
+
+static PAUSE_MILLIS: AtomicU64 = AtomicU64::new(100);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let content = std::fs::read_to_string("config.toml")?;
-    let config: Config = toml::from_str(&content)?;
+    let content =
+        std::fs::read_to_string("config.toml").expect("Failed to read config.toml. Does it exist?");
+    let config: Config = toml::from_str(&content)
+        .expect("Config could not be parsed. Did you type something incorrectly?");
 
-    // 1. Parse Output Keys
-    let mut keys_to_type: Vec<EnigoKey> = Vec::new();
-    let mut buttons_to_click: Vec<EnigoButton> = Vec::new();
+    let wait_micros: u64 = 1000 / config.kps;
 
-    for output in &config.output_keys {
-        let parts: Vec<&str> = output.split(";;").collect();
-        let type_str = parts.first().unwrap_or(&"").to_lowercase();
-        let val_str = parts.last().ok_or("Invalid config syntax")?;
+    let mut output_keys_list = Vec::new();
+    let mut output_buttons_list = Vec::new();
 
-        match type_str.as_str() {
-            "unknown" => keys_to_type.push(EnigoKey::Other(val_str.parse()?)),
-            "unicode" => keys_to_type.push(EnigoKey::Unicode(val_str.parse()?)),
-            "button" => match val_str.to_lowercase().as_str() {
-                "left" => buttons_to_click.push(EnigoButton::Left),
-                "right" => buttons_to_click.push(EnigoButton::Right),
-                other => panic!("Invalid button: {}", other),
-            },
-            _ => panic!("Invalid output type: {}", type_str),
-        }
-    }
-
-    // 2. Parse Input Key/Button
-    let input_parts: Vec<&str> = config.input_key.split(";;").collect();
-    let input_type = input_parts.first().unwrap_or(&"").to_lowercase();
-    let input_val = input_parts.last().ok_or("Invalid input syntax")?;
-
-    let mut target_key: Option<RdevKey> = None;
-    let mut target_button: Option<RdevButton> = None;
-
-    if input_type == "key" {
-        target_key = Some(RdevKey::Unknown(input_val.parse()?));
-    } else if input_type == "button" {
-        target_button = Some(RdevButton::Unknown(input_val.parse()?));
-    } else {
-        panic!("Invalid input type: {}", input_type);
-    }
-
-    // Calculate delay
-    let delay = if config.kps > 0 {
-        1000 / config.kps
-    } else {
-        1000
-    };
-    PAUSE_MILLIS.store(delay, Ordering::Relaxed);
-
-    println!(
-        "Macro Ready! Hold {} to activate.",
-        if target_button.is_some() {
-            "Mouse Button"
+    for output in config.output_keys {
+        let output_key_raw = output.split(";;").collect::<Vec<&str>>();
+        if output_key_raw
+            .first()
+            .is_some_and(|spec| spec.to_lowercase() == "unknown")
+        {
+            output_keys_list.push(EnigoKey::Other(
+                output_key_raw
+                    .last()
+                    .expect("Did not contain output key to press")
+                    .parse()
+                    .unwrap(),
+            ));
+        } else if output_key_raw
+            .first()
+            .is_some_and(|spec| spec.to_lowercase() == "unicode")
+        {
+            output_keys_list.push(EnigoKey::Unicode(
+                output_key_raw
+                    .last()
+                    .expect("Did not contain output key to press")
+                    .parse()
+                    .unwrap(),
+            ));
+        } else if output_key_raw
+            .first()
+            .is_some_and(|spec| spec.to_lowercase() == "button")
+        {
+            let button_key: String = output_key_raw
+                .last()
+                .expect("Did not contain output key to press")
+                .parse()
+                .unwrap();
+            if button_key.to_lowercase() == "left" {
+                output_buttons_list.push(EnigoButton::Left);
+            } else if button_key.to_lowercase() == "right" {
+                output_buttons_list.push(EnigoButton::Right);
+            } else {
+                panic!("output_keys didn't contain valid button")
+            }
         } else {
-            "Keyboard Key"
+            panic!("output_keys didn't contain valid syntax");
         }
-    );
+    }
 
-    // Wrap vectors in Arc so we can share them safely
-    let keys_vec = Arc::new(keys_to_type);
-    let buttons_vec = Arc::new(buttons_to_click);
+    let input_key_raw = config.input_key.split(";;").collect::<Vec<&str>>();
+    let mut input_key: RdevKey = RdevKey::Unknown(0x87);
+    let mut input_button: RdevButton = RdevButton::Unknown(0x87);
+    if input_key_raw
+        .first()
+        .is_some_and(|spec| spec.to_lowercase() == "key")
+    {
+        input_key = RdevKey::Unknown(
+            input_key_raw
+                .last()
+                .expect("Did not contain input key to press")
+                .parse()
+                .unwrap(),
+        );
+    } else if input_key_raw
+        .first()
+        .is_some_and(|spec| spec.to_lowercase() == "button")
+    {
+        input_button = RdevButton::Unknown(
+            input_key_raw
+                .last()
+                .expect("Did not contain input key to press")
+                .parse()
+                .unwrap(),
+        );
+    } else {
+        panic!("input_key didn't contain valid syntax");
+    }
 
-    // Clone these handles into the listener closure
-    let keys_capture = keys_vec.clone();
-    let buttons_capture = buttons_vec.clone();
+    PAUSE_MILLIS.store(wait_micros, Ordering::SeqCst);
+    // ------------------------------------------------------------
+    // Global listener - reacts to X2 (start) and X1 (stop)
+    // ------------------------------------------------------------
+    println!("Macro ready! Hold Mouse5? to use the macro.");
 
     listen(move |event| {
         match event.event_type {
-            // --- MOUSE ---
-            EventType::ButtonPress(btn)
-                if target_button.is_some() && btn == *target_button.as_ref().unwrap() =>
-            {
-                if !RUNNING.load(Ordering::Relaxed) {
-                    RUNNING.store(true, Ordering::Relaxed);
-                    STOP.store(false, Ordering::Relaxed);
-                    println!("[+] Activated");
-
-                    // FIX: Clone the Arc handles for the new thread
-                    let k_clone = Arc::clone(&keys_capture);
-                    let b_clone = Arc::clone(&buttons_capture);
-
-                    thread::spawn(move || {
-                        run_macro(k_clone, b_clone);
-                    });
+            // ------------- X2: start -------------------------------------------------
+            press if press == EventType::ButtonPress(input_button) => {
+                // only start if we're not already running
+                if RUNNING.load(Ordering::SeqCst) {
+                    return;
                 }
+                RUNNING.store(true, Ordering::SeqCst);
+                STOP.store(false, Ordering::SeqCst);
+                println!("Activated macro.");
+
+                // Create the key-sending thread.
+                let output_keys = output_keys_list.clone();
+                let output_buttons = output_buttons_list.clone();
+                thread::spawn(move || {
+                    let mut enigo = Enigo::new(&Settings::default()).unwrap();
+
+                    let wait_dir = Duration::from_millis(PAUSE_MILLIS.load(Ordering::SeqCst));
+
+                    // Keep spamming E+F while X1 remains pressed
+                    while !STOP.load(Ordering::SeqCst) {
+                        for output_key in output_keys.iter() {
+                            enigo.key(*output_key, Click).unwrap();
+                            thread::sleep(wait_dir);
+                        }
+                        for output_button in output_buttons.iter() {
+                            enigo.button(*output_button, Click).unwrap();
+                            thread::sleep(wait_dir);
+                        }
+                    }
+
+                    // Clean-up after the loop
+                    RUNNING.store(false, Ordering::SeqCst);
+                    println!("Deactivated macro.");
+                });
             }
-            EventType::ButtonRelease(btn)
-                if target_button.is_some() && btn == *target_button.as_ref().unwrap() =>
-            {
-                if RUNNING.load(Ordering::Relaxed) {
-                    println!("[ ] Stopping...");
-                    STOP.store(true, Ordering::Relaxed);
+
+            release if release == EventType::ButtonRelease(input_button) => {
+                if !RUNNING.load(Ordering::SeqCst) {
+                    return;
                 }
+                STOP.store(true, Ordering::SeqCst);
             }
 
-            // --- KEYBOARD ---
-            EventType::KeyPress(k)
-                if target_key.is_some() && k == *target_key.as_ref().unwrap() =>
-            {
-                if !RUNNING.load(Ordering::Relaxed) {
-                    RUNNING.store(true, Ordering::Relaxed);
-                    STOP.store(false, Ordering::Relaxed);
-                    println!("[+] Activated");
-
-                    // FIX: Clone the Arc handles for the new thread
-                    let k_clone = Arc::clone(&keys_capture);
-                    let b_clone = Arc::clone(&buttons_capture);
-
-                    thread::spawn(move || {
-                        run_macro(k_clone, b_clone);
-                    });
+            press if press == EventType::KeyPress(input_key) => {
+                // only start if we're not already running
+                if RUNNING.load(Ordering::SeqCst) {
+                    return;
                 }
+                RUNNING.store(true, Ordering::SeqCst);
+                STOP.store(false, Ordering::SeqCst);
+                println!("Activated macro.");
+
+                // Create the key-sending thread.
+                let output_keys = output_keys_list.clone();
+                let output_buttons = output_buttons_list.clone();
+                thread::spawn(move || {
+                    let mut enigo = Enigo::new(&Settings::default()).unwrap();
+
+                    let wait_dir = Duration::from_micros(PAUSE_MILLIS.load(Ordering::SeqCst));
+
+                    // Keep spamming E+F while X1 remains pressed
+                    while !STOP.load(Ordering::SeqCst) {
+                        for output_key in output_keys.iter() {
+                            enigo.key(*output_key, Click).unwrap();
+                            thread::sleep(wait_dir);
+                        }
+                        for output_button in output_buttons.iter() {
+                            enigo.button(*output_button, Click).unwrap();
+                            thread::sleep(wait_dir);
+                        }
+                    }
+
+                    // Clean-up after the loop
+                    RUNNING.store(false, Ordering::SeqCst);
+                    println!("Deactivated macro.");
+                });
             }
-            EventType::KeyRelease(k)
-                if target_key.is_some() && k == *target_key.as_ref().unwrap() =>
-            {
-                if RUNNING.load(Ordering::Relaxed) {
-                    println!("[ ] Stopping...");
-                    STOP.store(true, Ordering::Relaxed);
+
+            release if release == EventType::KeyRelease(input_key) => {
+                if !RUNNING.load(Ordering::SeqCst) {
+                    return;
                 }
+                STOP.store(true, Ordering::SeqCst);
             }
 
             _ => {}
@@ -150,24 +208,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .unwrap();
 
     Ok(())
-}
-
-// Function now accepts Arcs directly
-fn run_macro(keys: Arc<Vec<EnigoKey>>, buttons: Arc<Vec<EnigoButton>>) {
-    let mut enigo = Enigo::new(&Settings::default()).expect("Failed to init Enigo");
-    let wait_dur = Duration::from_millis(PAUSE_MILLIS.load(Ordering::Relaxed));
-
-    while !STOP.load(Ordering::Relaxed) {
-        for key in keys.iter() {
-            let _ = enigo.key(*key, Click);
-            thread::sleep(wait_dur);
-        }
-        for btn in buttons.iter() {
-            let _ = enigo.button(*btn, Click);
-            thread::sleep(wait_dur);
-        }
-    }
-
-    RUNNING.store(false, Ordering::Relaxed);
-    println!("[-] Deactivated macro.");
 }
