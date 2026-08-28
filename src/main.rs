@@ -175,7 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 thread::spawn(move || {
                     let mut enigo = Enigo::new(&Settings::default()).unwrap();
 
-                    let wait_dir = Duration::from_micros(PAUSE_MILLIS.load(Ordering::SeqCst));
+                    let wait_dir = Duration::from_millis(PAUSE_MILLIS.load(Ordering::SeqCst));
 
                     // Keep spamming E+F while X1 remains pressed
                     while !STOP.load(Ordering::SeqCst) {
