@@ -1,5 +1,5 @@
 use std::{
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
 };
@@ -22,15 +22,14 @@ static RUNNING: AtomicBool = AtomicBool::new(false);
 /// “Stop” flag that the background thread checks each cycle.
 static STOP: AtomicBool = AtomicBool::new(false);
 
-static PAUSE_MILLIS: AtomicU64 = AtomicU64::new(100);
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let content =
         std::fs::read_to_string("config.toml").expect("Failed to read config.toml. Does it exist?");
     let config: Config = toml::from_str(&content)
         .expect("Config could not be parsed. Did you type something incorrectly?");
 
-    let wait_micros: u64 = 1000 / config.kps;
+    let wait_micros: u64 = 1000000 / config.kps;
+    let wait_dur = Duration::from_micros(wait_micros);
 
     let mut output_keys_list = Vec::new();
     let mut output_buttons_list = Vec::new();
@@ -109,7 +108,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         panic!("input_key didn't contain valid syntax");
     }
 
-    PAUSE_MILLIS.store(wait_micros, Ordering::SeqCst);
     // ------------------------------------------------------------
     // Global listener - reacts to X2 (start) and X1 (stop)
     // ------------------------------------------------------------
@@ -133,17 +131,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 thread::spawn(move || {
                     let mut enigo = Enigo::new(&Settings::default()).unwrap();
 
-                    let wait_dir = Duration::from_millis(PAUSE_MILLIS.load(Ordering::SeqCst));
-
                     // Keep spamming E+F while X1 remains pressed
                     while !STOP.load(Ordering::SeqCst) {
                         for output_key in output_keys.iter() {
                             enigo.key(*output_key, Click).unwrap();
-                            thread::sleep(wait_dir);
+                            thread::sleep(wait_dur);
                         }
                         for output_button in output_buttons.iter() {
                             enigo.button(*output_button, Click).unwrap();
-                            thread::sleep(wait_dir);
+                            thread::sleep(wait_dur);
                         }
                     }
 
@@ -175,17 +171,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 thread::spawn(move || {
                     let mut enigo = Enigo::new(&Settings::default()).unwrap();
 
-                    let wait_dir = Duration::from_millis(PAUSE_MILLIS.load(Ordering::SeqCst));
-
                     // Keep spamming E+F while X1 remains pressed
                     while !STOP.load(Ordering::SeqCst) {
                         for output_key in output_keys.iter() {
                             enigo.key(*output_key, Click).unwrap();
-                            thread::sleep(wait_dir);
+                            thread::sleep(wait_dur);
                         }
                         for output_button in output_buttons.iter() {
                             enigo.button(*output_button, Click).unwrap();
-                            thread::sleep(wait_dir);
+                            thread::sleep(wait_dur);
                         }
                     }
 
