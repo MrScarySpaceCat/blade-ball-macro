@@ -8,11 +8,33 @@ use std::{
     time::{Duration, Instant},
 };
 
-use enigo::{
-    Button as EnigoButton, Direction::Click, Enigo, Key as EnigoKey, Keyboard, Mouse, Settings,
-};
-use rdev::{Button as RdevButton, EventType, Key as RdevKey, listen};
 use serde::Deserialize;
+
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod platform;
+#[cfg(not(target_os = "linux"))]
+#[path = "other.rs"]
+mod platform;
+
+use platform::Trigger;
+
+/// One thing the macro sends per cycle.
+#[derive(Debug, Clone, Copy)]
+pub enum Action {
+    /// A unicode character. The Linux backend maps it through a built-in
+    /// US-layout key table; other backends send it as a unicode keystroke.
+    Char(char),
+    /// A raw platform key code (`unknown;;<code>` specs).
+    Key(u32),
+    Button(MouseButton),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum MouseButton {
+    Left,
+    Right,
+}
 
 #[derive(Debug, Deserialize)]
 struct Config {
@@ -23,20 +45,6 @@ struct Config {
     debug_mode: bool,
 }
 
-/// One thing the macro sends per cycle.
-#[derive(Debug, Clone, Copy)]
-enum Action {
-    Key(EnigoKey),
-    Button(EnigoButton),
-}
-
-/// What stops the macro. Mirrors the two supported `input_key` specs.
-#[derive(Debug, Clone, Copy)]
-enum Trigger {
-    Key(RdevKey),
-    Button(RdevButton),
-}
-
 /// Idle | Running
 static STATE: AtomicU8 = AtomicU8::new(STATE_IDLE);
 /// Level-triggered: true while the trigger is held, polled by the sending thread.
@@ -45,17 +53,6 @@ static DEBUG: AtomicBool = AtomicBool::new(false);
 
 const STATE_IDLE: u8 = 0;
 const STATE_RUNNING: u8 = 1;
-
-impl std::fmt::Display for Trigger {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match *self {
-            Trigger::Key(RdevKey::Unknown(code)) => write!(f, "key {code}"),
-            Trigger::Key(key) => write!(f, "{key:?}"),
-            Trigger::Button(RdevButton::Unknown(code)) => write!(f, "button {code}"),
-            Trigger::Button(button) => write!(f, "{button:?}"),
-        }
-    }
-}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let content = match std::fs::read_to_string("config.toml") {
@@ -82,25 +79,20 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let _timer = HighPrecisionTimer::start();
 
-    let trigger_name = trigger.to_string();
-    println!("Macro ready! Hold {trigger_name} to use the macro.");
+    // Create the output device up front so the first activation is not
+    // delayed by device setup (and setup failures are reported immediately).
+    platform::init()?;
 
-    listen(move |event| match event.event_type {
-        EventType::ButtonPress(button) if button == trigger_button(&trigger) => {
+    println!("Macro ready! Hold {} to use the macro.", trigger);
+
+    platform::listen(trigger, move |held| {
+        if held {
             start(actions.clone(), cycle);
-        }
-        EventType::ButtonRelease(button) if button == trigger_button(&trigger) => {
+        } else {
             HELD.store(false, Ordering::Release);
         }
-        EventType::KeyPress(key) if key == trigger_key(&trigger) => {
-            start(actions.clone(), cycle);
-        }
-        EventType::KeyRelease(key) if key == trigger_key(&trigger) => {
-            HELD.store(false, Ordering::Release);
-        }
-        _ => {}
     })
-    .map_err(|err| format!("Global input listener failed: {err:?}"))?;
+    .map_err(|err| format!("Global input listener failed: {err}"))?;
 
     Ok(())
 }
@@ -117,20 +109,6 @@ fn cycle_period(kps: u64, action_count: usize) -> Result<Duration, Box<dyn Error
     Ok(Duration::from_nanos(
         1_000_000_000 * action_count as u64 / kps,
     ))
-}
-
-fn trigger_key(trigger: &Trigger) -> RdevKey {
-    match *trigger {
-        Trigger::Key(key) => key,
-        Trigger::Button(_) => RdevKey::Unknown(0),
-    }
-}
-
-fn trigger_button(trigger: &Trigger) -> RdevButton {
-    match *trigger {
-        Trigger::Button(button) => button,
-        Trigger::Key(_) => RdevButton::Unknown(0),
-    }
 }
 
 fn start(actions: Arc<[Action]>, cycle: Duration) {
@@ -173,10 +151,10 @@ fn start(actions: Arc<[Action]>, cycle: Duration) {
 }
 
 fn macro_run(actions: &[Action], cycle: Duration) {
-    let mut enigo = match Enigo::new(&Settings::default()) {
-        Ok(enigo) => enigo,
+    let mut sender = match platform::Sender::new() {
+        Ok(sender) => sender,
         Err(err) => {
-            eprintln!("Failed to create input handle ({err}). Is the game window focused?");
+            eprintln!("Failed to create input handle ({err}).");
             return;
         }
     };
@@ -188,12 +166,10 @@ fn macro_run(actions: &[Action], cycle: Duration) {
         // Sleeping after every action (the old behaviour) capped throughput
         // at 1 / (sleep + per-action overhead) and drifted badly on Windows.
         for action in actions {
-            let sent = match *action {
-                Action::Key(key) => enigo.key(key, Click).is_ok(),
-                Action::Button(button) => enigo.button(button, Click).is_ok(),
-            };
-            if !sent && DEBUG.load(Ordering::Relaxed) {
-                eprintln!("Failed to send {action:?}");
+            if let Err(err) = sender.send(*action)
+                && DEBUG.load(Ordering::Relaxed)
+            {
+                eprintln!("Failed to send {action:?}: {err}");
             }
         }
 
@@ -214,42 +190,24 @@ fn macro_run(actions: &[Action], cycle: Duration) {
     }
 }
 
-/// Parses `spec;;value` output specs: `unicode;;e`, `unknown;;65`, `button;;left|right`.
+/// Parses `spec;;value` output specs: `unicode;;e`, `unknown;;65`, `button;;left`.
 impl std::str::FromStr for Action {
     type Err = String;
 
     fn from_str(spec: &str) -> Result<Self, Self::Err> {
         let (kind, value) = split_spec(spec)?;
         match kind.to_ascii_lowercase().as_str() {
-            "unicode" => Ok(Action::Key(EnigoKey::Unicode(parse_char(value)?))),
-            "unknown" => Ok(Action::Key(EnigoKey::Other(parse_num(value, spec)?))),
+            "unicode" => Ok(Action::Char(parse_char(value)?)),
+            "unknown" => Ok(Action::Key(parse_num(value, spec)?)),
             "button" => Ok(Action::Button(match value.to_ascii_lowercase().as_str() {
-                "left" => EnigoButton::Left,
-                "right" => EnigoButton::Right,
-                "1" => EnigoButton::Left,
-                "2" => EnigoButton::Right,
+                // "1"/"2" aliases kept for backward compatibility with
+                // configs written against the old rdev-style button numbers.
+                "left" | "1" => MouseButton::Left,
+                "right" | "2" => MouseButton::Right,
                 _ => return Err(format!("output_keys contains invalid button: {value}")),
             })),
             _ => Err(format!(
                 "output_keys entry {spec:?} must start with unicode;;, unknown;; or button;;"
-            )),
-        }
-    }
-}
-
-/// Parses `spec;;value` input specs: `key;;<code>`, `button;;<code>`.
-impl std::str::FromStr for Trigger {
-    type Err = String;
-
-    fn from_str(spec: &str) -> Result<Self, Self::Err> {
-        let (kind, value) = split_spec(spec)?;
-        match kind.to_ascii_lowercase().as_str() {
-            "key" => Ok(Trigger::Key(RdevKey::Unknown(parse_num(value, spec)?))),
-            "button" => Ok(Trigger::Button(RdevButton::Unknown(parse_num(
-                value, spec,
-            )?))),
-            _ => Err(format!(
-                "input_key entry {spec:?} must start with key;; or button;;"
             )),
         }
     }
@@ -327,23 +285,27 @@ mod tests {
     fn parses_output_specs() {
         assert!(matches!(
             "unicode;;e".parse::<Action>().unwrap(),
-            Action::Key(EnigoKey::Unicode('e'))
+            Action::Char('e')
         ));
         assert!(matches!(
             "unicode;;101".parse::<Action>().unwrap(),
-            Action::Key(EnigoKey::Unicode('e'))
+            Action::Char('e')
         ));
         assert!(matches!(
             "unknown;;65".parse::<Action>().unwrap(),
-            Action::Key(EnigoKey::Other(65))
+            Action::Key(65)
         ));
         assert!(matches!(
             "button;;left".parse::<Action>().unwrap(),
-            Action::Button(EnigoButton::Left)
+            Action::Button(MouseButton::Left)
+        ));
+        assert!(matches!(
+            "button;;right".parse::<Action>().unwrap(),
+            Action::Button(MouseButton::Right)
         ));
         assert!(matches!(
             "button;;2".parse::<Action>().unwrap(),
-            Action::Button(EnigoButton::Right)
+            Action::Button(MouseButton::Right)
         ));
     }
 
@@ -353,33 +315,7 @@ mod tests {
         assert!("key;;e".parse::<Action>().is_err());
         assert!("unknown;;".parse::<Action>().is_err());
         assert!("unknown".parse::<Action>().is_err());
-        assert!("unicode;;😀😀".parse::<Action>().is_err());
-    }
-
-    #[test]
-    fn parses_input_specs() {
-        assert!(matches!(
-            "button;;1".parse::<Trigger>().unwrap(),
-            Trigger::Button(RdevButton::Unknown(1))
-        ));
-        // hex is not accepted, decimal only
-        assert!("key;;0x87".parse::<Trigger>().is_err());
-        assert!(matches!(
-            "key;;135".parse::<Trigger>().unwrap(),
-            Trigger::Key(RdevKey::Unknown(135))
-        ));
-        assert!("f13".parse::<Trigger>().is_err());
-        assert!("button;;999".parse::<Trigger>().is_err());
-    }
-
-    #[test]
-    fn trigger_never_matches_wrong_event_kind() {
-        let button_trigger: Trigger = "button;;1".parse().unwrap();
-        // A button trigger must never match real key events: the sentinel for
-        // "no key trigger" must not be a key code any real event reports.
-        assert_eq!(trigger_key(&button_trigger), RdevKey::Unknown(0));
-        let key_trigger: Trigger = "key;;135".parse().unwrap();
-        assert_eq!(trigger_button(&key_trigger), RdevButton::Unknown(0));
+        assert!("unicode;;\u{1F600}\u{1F600}".parse::<Action>().is_err());
     }
 
     #[test]
@@ -402,7 +338,7 @@ mod tests {
         let config: Config = toml::from_str(
             r#"
             kps = 60
-            input_key = "button;;1"
+            input_key = "button;;mouse5"
             output_keys = ["unicode;;e", "unicode;;f", "button;;left"]
             debug_mode = false
             "#,

@@ -4,10 +4,16 @@
 kps = 60
 
 # This is the key that will be pressed by the macro.
+# unicode;;<char>  - a character (on Linux this uses a built-in US layout table)
+# unknown;;<code>  - a raw platform key code
+# button;;left|right - a mouse button
 output_keys = ["unicode;;e", "unicode;;f", "button;;left"]
 
 # This is the key that you will need to press to activate the macro
-input_key = "button;;1"
+# On Linux, codes are Linux input-event codes (see README); button names
+# left/right/middle/mouse4/mouse5 are also accepted.
+# On Windows/macOS, codes are the rdev key/button codes.
+input_key = "button;;mouse5"
 
 # This outputs a lot more info to the console for debugging purposes
 debug_mode = false # Set to true if something isn't working properly

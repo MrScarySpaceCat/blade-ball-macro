@@ -5,10 +5,17 @@ edition = "2024"
 repository = "https://git.clowdertech.com/mrscaryspacecat/blade-ball-macro"
 
 [dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+toml = { version = "1.2.3+spec-1.1.0" }
+
+# Linux uses the kernel input subsystem directly (evdev + uinput), which works
+# on both X11 and Wayland. enigo and rdev are X11-only and cannot run on Wayland.
+[target.'cfg(target_os = "linux")'.dependencies]
+evdev = { version = "0.13.2" }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
 enigo = { version = "0.6.1" }
 rdev = { git = "https://github.com/rustdesk-org/rdev" }
-serde = { version = "1.0.229", features = ["derive"] }
-toml = { version = "1.1.8" }
 
 [profile.release]
 codegen-units = 1
@@ -16,3 +23,4 @@ lto = "fat"
 opt-level = 3
 panic = "abort"
 strip = "symbols"
+debug = true

@@ -1,48 +1,48 @@
 name: Rust Build
 
 on:
-    push:
-        branches: ["master"]
-        tags: ["v*.*.*"]
-    pull_request:
-        branches: ["master"]
+  push:
+    branches: ["master"]
+    tags: ["v*.*.*"]
+  pull_request:
+    branches: ["master"]
 
 env:
-    APP_NAME: blade-ball-macro
-    TARGET_ARCH: x86_64-pc-windows-gnu
+  APP_NAME: blade-ball-macro
+  TARGET_ARCH: x86_64-pc-windows-gnu
 
 jobs:
-    build:
-        runs-on: runner-rust
+  build:
+    runs-on: runner-rust
 
-        permissions:
-            contents: read
-            packages: write
-            id-token: write
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
 
-        strategy:
-            matrix:
-                BUILD_TARGET: [release]
-        outputs:
-            release_built: ${{ steps.set-output.outputs.release_built }}
-        steps:
-            - name: Install Windows Target Dependency
-              run: apt-get update && apt-get install -y mingw-w64 && apt-get clean
+    strategy:
+      matrix:
+        BUILD_TARGET: [release]
+    outputs:
+      release_built: ${{ steps.set-output.outputs.release_built }}
+    steps:
+      - name: Install Windows Target Dependency
+        run: apt-get update && apt-get install -y mingw-w64 && apt-get clean
 
-            - name: Install Windows Target
-              run: rustup target add ${{ env.TARGET_ARCH }}
+      - name: Install Windows Target
+        run: rustup target add ${{ env.TARGET_ARCH }}
 
-            - name: Checkout repository
-              uses: actions/checkout@v6.0.2
+      - name: Checkout repository
+        uses: actions/checkout@v6.0.2
 
-            - name: Build binaries in "${{ matrix.BUILD_TARGET }}" mode
-              run: cargo build --locked --profile ${{ matrix.BUILD_TARGET }} --target ${{ env.TARGET_ARCH }}
+      - name: Build binaries in "${{ matrix.BUILD_TARGET }}" mode
+        run: cargo build --locked --profile ${{ matrix.BUILD_TARGET }} --target ${{ env.TARGET_ARCH }}
 
-            - name: Move to final directory for upload
-              run: mkdir final && mv target/${{ env.TARGET_ARCH }}/${{ matrix.BUILD_TARGET }}/${{ env.APP_NAME }}.exe final && mv config.toml final
+      - name: Move to final directory for upload
+        run: mkdir final && mv target/${{ env.TARGET_ARCH }}/${{ matrix.BUILD_TARGET }}/${{ env.APP_NAME }}.exe final && mv config.toml final
 
-            - name: Upload release artifact
-              uses: https://data.forgejo.org/forgejo/upload-artifact@v4
-              with:
-                  name: ${{ env.APP_NAME }}
-                  path: final/*
+      - name: Upload release artifact
+        uses: https://data.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}
+          path: final/*
