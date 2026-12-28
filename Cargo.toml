@@ -15,7 +15,7 @@ toml = { version = "1.2.3+spec-1.1.0" }
 evdev = { version = "0.13.2" }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-enigo = { version = "0.6.1" }
+enigo = { git = "https://github.com/enigo-rs/enigo", branch = "main" }
 rdev = { git = "https://github.com/rustdesk-org/rdev" }
 
 [build-dependencies]
